@@ -1,5 +1,5 @@
 
-name: Build ChatGPT Lite APK
+name: ChatGPT Lite ODev 2.0 APK Build
 
 on:
   push:
@@ -7,12 +7,16 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -21,40 +25,61 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Extract project ZIP if needed
-        run: |
-          if ! find . -name settings.gradle -o -name settings.gradle.kts | grep -q .; then
-            ZIP=$(find . -maxdepth 2 -name 'ChatGPT_Lite_ODev_COMPLETE_Project.zip' | head -n 1)
-            if [ -z "$ZIP" ]; then
-              echo "Android project or ZIP not found"
-              exit 1
-            fi
-            mkdir -p android-project
-            unzip -o "$ZIP" -d android-project
-          fi
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Find Android project
+      - name: Install Android SDK
         run: |
-          PROJECT=$(find . -name settings.gradle -o -name settings.gradle.kts | head -n 1)
-          if [ -z "$PROJECT" ]; then
-            echo "settings.gradle not found"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract Android Project
+        run: |
+          mkdir -p "$RUNNER_TEMP/odev-project"
+          unzip -q ChatGPT_Lite_ODev_v2_COMPLETE_Project.zip \
+            -d "$RUNNER_TEMP/odev-project"
+
+      - name: Locate Project
+        id: project
+        run: |
+          SETTINGS=$(find "$RUNNER_TEMP/odev-project" \
+            -type f \( -name settings.gradle \
+            -o -name settings.gradle.kts \) -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found!"
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
 
-      - name: Build APK
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] &&
+             [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: App module not found!"
+            exit 1
+          fi
+
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Build Debug APK
         run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug
+          gradle -p "${{ steps.project.outputs.dir }}" \
+            :app:assembleDebug \
+            --stacktrace
 
-      - name: Upload APK
+      - name: Upload APK and Build Reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ChatGPT-Lite-ODev-APK
-          path: '**/app/build/outputs/apk/debug/*.apk'
-          if-no-files-found: error
+          name: ChatGPT-Lite-ODev-2.0
+          path: |
+            ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+            ${{ steps.project.outputs.dir }}/app/build/reports/**
+          if-no-files-found: warn
+          retention-days: 14
